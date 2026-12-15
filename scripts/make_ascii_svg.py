@@ -1,59 +1,78 @@
-﻿from PIL import Image
-import html
+﻿import base64
+import io
+import sys
+from PIL import Image
+from rembg import remove, new_session
 
-# Smoother 16-level shading ramp for photo-realistic ASCII
-RAMP = "  .`',:-~=+*oahkbdpqwmZO0QLCJUYXzcvunxrjft/\\|()1{}[]?-_+~<>i!lI;:,\"^`'. "
-RAMP = " .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$"
+def make_photo_card(input_path):
+    # Remove background cleanly using u2net
+    session = new_session("u2net")
+    with open(input_path, "rb") as f:
+        no_bg = remove(f.read(), session=session)
 
-img = Image.open("source-prepped.png")
-orig_w, orig_h = img.size
+    img = Image.open(io.BytesIO(no_bg)).convert("RGBA")
 
-COLS = 115
-CHAR_W, CHAR_H = 5.0, 9.2
-# Preserve exact visual aspect ratio of your photo
-ROWS = int(COLS * (orig_h / orig_w) * (CHAR_W / CHAR_H))
+    # Crop tight around you so your face and shoulders fill the terminal frame
+    bbox = img.getbbox()
+    if bbox:
+        img = img.crop(bbox)
 
-img = img.resize((COLS, ROWS), Image.Resampling.LANCZOS)
-pixels = img.load()
+    # Fit cleanly inside a 370x400 terminal card (matching info-card.svg height)
+    card_w, card_h = 370, 400
+    pad_top = 44  # space for terminal top bar
+    avail_h = card_h - pad_top - 10
+    avail_w = card_w - 20
 
-width = int(COLS * CHAR_W) + 20
-height = int(ROWS * CHAR_H) + 20
+    img.thumbnail((avail_w, avail_h), Image.Resampling.LANCZOS)
+    img_w, img_h = img.size
+    x_pos = (card_w - img_w) // 2
+    y_pos = card_h - img_h - 6  # align neatly to bottom edge of card
 
-defs = []
-lines = []
+    # Encode optimized PNG to base64 so SVG is 100% self-contained
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
 
-for r in range(ROWS):
-    row_chars = []
-    for c in range(COLS):
-        brightness = pixels[c, r]
-        # Keep near-white background completely blank
-        if brightness > 242:
-            row_chars.append(" ")
-        else:
-            idx = int((242 - brightness) / 243 * (len(RAMP) - 1))
-            row_chars.append(RAMP[max(0, min(idx, len(RAMP) - 1))])
-    
-    text_str = html.escape("".join(row_chars))
-    y_pos = 16 + r * CHAR_H
-    delay = round(r * 0.035, 3)
+    # Create horizontal scanline reveal strips
+    strips = 28
+    strip_h = card_h / strips
+    defs = []
+    layers = []
 
-    defs.append(f'''
-    <clipPath id="clip-{r}">
-      <rect x="10" y="{y_pos - 8}" width="0" height="{CHAR_H + 2}">
-        <animate attributeName="width" from="0" to="{width}" dur="0.3s" begin="{delay}s" fill="freeze" />
-      </rect>
-    </clipPath>''')
+    for i in range(strips):
+        y = i * strip_h
+        delay = round(i * 0.04, 3)
+        defs.append(f'''
+        <clipPath id="scan-{i}">
+          <rect x="0" y="{y:.1f}" width="0" height="{strip_h + 1:.1f}">
+            <animate attributeName="width" from="0" to="{card_w}" dur="0.35s" begin="{delay}s" fill="freeze" />
+          </rect>
+        </clipPath>''')
+        layers.append(
+            f'<image href="data:image/png;base64,{b64}" x="{x_pos}" y="{y_pos}" '
+            f'width="{img_w}" height="{img_h}" clip-path="url(#scan-{i})" />'
+        )
 
-    lines.append(f'<text x="10" y="{y_pos}" clip-path="url(#clip-{r})">{text_str}</text>')
-
-svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
-  <rect width="100%" height="100%" rx="8" fill="#0d1117" stroke="#30363d" />
-  <defs>{"".join(defs)}</defs>
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.2" fill="#e6edf3" xml:space="preserve">
-    {"".join(lines)}
-  </g>
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{card_w}" height="{card_h}" viewBox="0 0 {card_w} {card_h}">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="55%" r="60%">
+      <stop offset="0%" stop-color="#1c2536" />
+      <stop offset="100%" stop-color="#0d1117" />
+    </radialGradient>
+    {"".join(defs)}
+  </defs>
+  <rect width="100%" height="100%" rx="8" fill="url(#bgGlow)" stroke="#30363d" />
+  <circle cx="20" cy="20" r="6" fill="#ff5f56" />
+  <circle cx="40" cy="20" r="6" fill="#ffbd2e" />
+  <circle cx="60" cy="20" r="6" fill="#27c93f" />
+  <text x="85" y="24" font-family="monospace" font-size="12" fill="#8b949e">atharva.png</text>
+  <line x1="0" y1="38" x2="{card_w}" y2="38" stroke="#30363d" />
+  {"".join(layers)}
 </svg>'''
 
-with open("ascii-portrait.svg", "w", encoding="utf-8") as f:
-    f.write(svg)
-print(f"Generated high-detail ascii-portrait.svg ({COLS}x{ROWS})")
+    with open("ascii-portrait.svg", "w", encoding="utf-8") as f:
+        f.write(svg)
+    print("Generated animated real-photo card: ascii-portrait.svg")
+
+if __name__ == "__main__":
+    make_photo_card(sys.argv[1])
