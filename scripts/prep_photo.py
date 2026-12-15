@@ -1,11 +1,10 @@
 ﻿import sys
-import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageOps, ImageEnhance
 from rembg import remove, new_session
 
 def prep(input_path, output_path="source-prepped.png"):
-    session = new_session("u2netp")
+    session = new_session("u2net")  # Better hair/shoulder edges than u2netp (~170MB, downloads fast)
     with open(input_path, "rb") as f:
         no_bg = remove(f.read(), session=session)
 
@@ -13,14 +12,22 @@ def prep(input_path, output_path="source-prepped.png"):
         f.write(no_bg)
 
     rgba = Image.open("temp_nobg.png").convert("RGBA")
+    
+    # Auto-crop empty transparent space around your body so your face is bigger & clearer
+    bbox = rgba.getbbox()
+    if bbox:
+        rgba = rgba.crop(bbox)
+
+    # Composite onto pure white background
     white_bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
     composited = Image.alpha_composite(white_bg, rgba).convert("L")
 
-    img_np = np.array(composited)
-    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
-    enhanced = clahe.apply(img_np)
+    # Gentle contrast & brightness boost so facial features look natural, not sketched
+    composited = ImageOps.autocontrast(composited, cutoff=1)
+    composited = ImageEnhance.Contrast(composited).enhance(1.25)
+    composited = ImageEnhance.Brightness(composited).enhance(1.08)
 
-    cv2.imwrite(output_path, enhanced)
+    composited.save(output_path)
     print(f"Saved {output_path}")
 
 if __name__ == "__main__":

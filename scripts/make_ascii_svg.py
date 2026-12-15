@@ -1,11 +1,19 @@
-from PIL import Image
+﻿from PIL import Image
 import html
 
-RAMP = " .`:-=+*cs#%@"
-COLS, ROWS = 95, 52
-CHAR_W, CHAR_H = 6.2, 11.5
+# Smoother 16-level shading ramp for photo-realistic ASCII
+RAMP = "  .`',:-~=+*oahkbdpqwmZO0QLCJUYXzcvunxrjft/\\|()1{}[]?-_+~<>i!lI;:,\"^`'. "
+RAMP = " .'`^\",:;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$"
 
-img = Image.open("source-prepped.png").resize((COLS, ROWS))
+img = Image.open("source-prepped.png")
+orig_w, orig_h = img.size
+
+COLS = 115
+CHAR_W, CHAR_H = 5.0, 9.2
+# Preserve exact visual aspect ratio of your photo
+ROWS = int(COLS * (orig_h / orig_w) * (CHAR_W / CHAR_H))
+
+img = img.resize((COLS, ROWS), Image.Resampling.LANCZOS)
 pixels = img.load()
 
 width = int(COLS * CHAR_W) + 20
@@ -18,17 +26,21 @@ for r in range(ROWS):
     row_chars = []
     for c in range(COLS):
         brightness = pixels[c, r]
-        idx = int((255 - brightness) / 256 * len(RAMP))
-        row_chars.append(RAMP[min(idx, len(RAMP) - 1)])
+        # Keep near-white background completely blank
+        if brightness > 242:
+            row_chars.append(" ")
+        else:
+            idx = int((242 - brightness) / 243 * (len(RAMP) - 1))
+            row_chars.append(RAMP[max(0, min(idx, len(RAMP) - 1))])
     
     text_str = html.escape("".join(row_chars))
-    y_pos = 18 + r * CHAR_H
-    delay = round(r * 0.045, 3)
+    y_pos = 16 + r * CHAR_H
+    delay = round(r * 0.035, 3)
 
     defs.append(f'''
     <clipPath id="clip-{r}">
-      <rect x="10" y="{y_pos - 10}" width="0" height="{CHAR_H + 2}">
-        <animate attributeName="width" from="0" to="{width}" dur="0.35s" begin="{delay}s" fill="freeze" />
+      <rect x="10" y="{y_pos - 8}" width="0" height="{CHAR_H + 2}">
+        <animate attributeName="width" from="0" to="{width}" dur="0.3s" begin="{delay}s" fill="freeze" />
       </rect>
     </clipPath>''')
 
@@ -37,11 +49,11 @@ for r in range(ROWS):
 svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
   <rect width="100%" height="100%" rx="8" fill="#0d1117" stroke="#30363d" />
   <defs>{"".join(defs)}</defs>
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10" fill="#c9d1d9" xml:space="preserve">
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="8.2" fill="#e6edf3" xml:space="preserve">
     {"".join(lines)}
   </g>
 </svg>'''
 
 with open("ascii-portrait.svg", "w", encoding="utf-8") as f:
     f.write(svg)
-print("Generated ascii-portrait.svg")
+print(f"Generated high-detail ascii-portrait.svg ({COLS}x{ROWS})")
