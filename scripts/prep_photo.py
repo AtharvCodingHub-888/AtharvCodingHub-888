@@ -1,13 +1,14 @@
-import sys
+﻿import sys
 import cv2
 import numpy as np
 from PIL import Image
-from rembg import remove
+from rembg import remove, new_session
 
 def prep(input_path, output_path="source-prepped.png"):
+    session = new_session("u2netp")
     with open(input_path, "rb") as f:
-        no_bg = remove(f.read())
-    
+        no_bg = remove(f.read(), session=session)
+
     with open("temp_nobg.png", "wb") as f:
         f.write(no_bg)
 
